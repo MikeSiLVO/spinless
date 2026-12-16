@@ -664,18 +664,18 @@ def find_actor_folder_textures(
 
 
 def check_database_writable(texture_db: Path):
-    """Verify texture database is not locked by Kodi."""
+    """Check that a write to the texture database can start, raising an error if not."""
+    conn = sqlite3.connect(str(texture_db), timeout=1.0)
     try:
-        conn = sqlite3.connect(str(texture_db), timeout=1.0)
         conn.execute("BEGIN IMMEDIATE")
         conn.rollback()
-        conn.close()
-    except sqlite3.OperationalError:
-        logger.error("Texture database is locked: %s", texture_db)
+    except sqlite3.OperationalError as e:
         raise RuntimeError(
-            f"Texture database is locked: {texture_db}\n"
+            f"Can't write to the texture database, {e}: {texture_db}\n"
             "Close Kodi and try again."
-        )
+        ) from e
+    finally:
+        conn.close()
 
 
 def apply_updates(texture_db: Path, textures: List[Tuple[int, str, str]]) -> int:
@@ -1570,6 +1570,15 @@ def _replace_unprintable():
         sys.stdout.reconfigure(errors="replace")
 
 
+def _require_database(db_file: Optional[Path], kind: str, flag: str) -> Path:
+    """Require a database file, exiting with an error when it is missing."""
+    if not db_file or not db_file.exists():
+        logger.error("%s database not found: %s", kind, db_file)
+        print(f"ERROR: {kind} database not found. Use {flag} to specify path.")
+        sys.exit(1)
+    return db_file
+
+
 def main():
     """Run the GUI or CLI with the saved settings, overridden by any command-line options."""
     _replace_unprintable()
@@ -1641,24 +1650,23 @@ TV shows.
                    or settings.include_musicvideos or settings.include_actors)
     wants_music = settings.include_music_artists or settings.include_music_albums
 
-    if args.cli:
-        if log_dir:
-            print(f"Log directory: {log_dir}\n")
-        if wants_video and (not video_db or not video_db.exists()):
-            logger.error("Video database not found: %s", video_db)
-            print("ERROR: Video database not found. Use --video-db to specify path.")
-            sys.exit(1)
-        if wants_music and (not music_db or not music_db.exists()):
-            logger.error("Music database not found: %s", music_db)
-            print("ERROR: Music database not found. Use --music-db to specify path.")
-            sys.exit(1)
-        if not texture_db or not texture_db.exists():
-            logger.error("Texture database not found: %s", texture_db)
-            print("ERROR: Texture database not found. Use --texture-db to specify path.")
-            sys.exit(1)
-        run_cli(video_db, texture_db, settings, args.apply, music_db=music_db)
-    else:
+    if not args.cli:
         run_gui(video_db, texture_db, settings, log_dir=log_dir, music_db=music_db)
+        return
+
+    if log_dir:
+        print(f"Log directory: {log_dir}\n")
+    if wants_video:
+        _require_database(video_db, "Video", "--video-db")
+    if wants_music:
+        _require_database(music_db, "Music", "--music-db")
+    texture_db = _require_database(texture_db, "Texture", "--texture-db")
+    try:
+        run_cli(video_db, texture_db, settings, args.apply, music_db=music_db)
+    except (RuntimeError, sqlite3.Error) as e:
+        logger.exception("CLI run failed")
+        print(f"ERROR: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
