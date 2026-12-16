@@ -30,6 +30,7 @@ import sys
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass, field, asdict
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 import logging
@@ -698,6 +699,23 @@ def apply_updates(texture_db: Path, textures: List[Tuple[int, str, str]]) -> int
         conn.close()
 
 
+def reset_textures(texture_db: Path) -> int:
+    """Reset all textures this tool updated, making Kodi check each one when next shown."""
+    check_database_writable(texture_db)
+    # the age Kodi's own InvalidateCachedTexture sets
+    recheck_date = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+
+    conn = sqlite3.connect(str(texture_db))
+    try:
+        count = conn.execute("UPDATE texture SET lasthashcheck = ? WHERE lasthashcheck = ?",
+                             (recheck_date, FUTURE_DATE)).rowcount
+        conn.commit()
+        logger.info("Reset %d textures in %s", count, texture_db)
+        return count
+    finally:
+        conn.close()
+
+
 @dataclass
 class ScanResult:
     """Results from scanning for artwork to update."""
@@ -1046,6 +1064,20 @@ def run_cli(video_db: Optional[Path], texture_db: Path, settings: Settings,
         print("=" * 50)
 
     return len(result.textures_to_update)
+
+
+def run_reset(texture_db: Path, apply: bool):
+    """Run a reset in command-line mode, only counting the textures in a dry run."""
+    frozen = sum(date == FUTURE_DATE for _, date in load_texture_cache(texture_db).values())
+    print(f"Spinless v{__version__}")
+    print(f"Texture DB: {texture_db}")
+    print(f"Textures updated by Spinless: {frozen}")
+    print()
+    if apply:
+        print(f"Reset {reset_textures(texture_db)} textures. Kodi checks each one when next shown.")
+    else:
+        print("DRY RUN - No changes made")
+        print("Run with --reset --apply to reset them")
 
 
 class SpinlessApp:
@@ -1589,6 +1621,16 @@ def _require_database(db_file: Optional[Path], kind: str, flag: str) -> Path:
     return db_file
 
 
+def _require_media_databases(settings: Settings, video_db: Optional[Path],
+                             music_db: Optional[Path]):
+    """Require the databases enabled media types need, exiting with an error if one is missing."""
+    if (settings.include_movies or settings.include_sets or settings.include_tvshows
+            or settings.include_musicvideos or settings.include_actors):
+        _require_database(video_db, "Video", "--video-db")
+    if settings.include_music_artists or settings.include_music_albums:
+        _require_database(music_db, "Music", "--music-db")
+
+
 def main():
     """Run the GUI or CLI with the saved settings, overridden by any command-line options."""
     _replace_unprintable()
@@ -1602,6 +1644,7 @@ Examples:
   %(prog)s --cli --apply       Apply changes via terminal
   %(prog)s --cli --tvshows     Include TV shows
   %(prog)s --cli --all-local   Update all local artwork (ignore NFO)
+  %(prog)s --cli --reset --apply  Undo all earlier updates
   %(prog)s --cli --music-artists --music-albums  Include music library
   %(prog)s --cli --path-sub "\\\\server\\share=D:\\Media"  Map remote paths to local
 
@@ -1612,6 +1655,8 @@ TV shows.
     )
     parser.add_argument("--cli", action="store_true", help="Run in command-line mode (no GUI)")
     parser.add_argument("--apply", action="store_true", help="Apply changes (CLI mode only)")
+    parser.add_argument("--reset", action="store_true",
+                       help="Undo all earlier updates, with --apply (CLI mode only)")
     parser.add_argument("--video-db", type=Path, help="Path to MyVideos*.db")
     parser.add_argument("--music-db", type=Path, help="Path to MyMusic*.db")
     parser.add_argument("--texture-db", type=Path, help="Path to Textures*.db")
@@ -1625,6 +1670,8 @@ TV shows.
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
     args = parser.parse_args()
+    if args.reset and not args.cli:
+        parser.error("--reset needs --cli")
 
     try:
         log_dir = setup_logging()
@@ -1656,23 +1703,19 @@ TV shows.
     music_db = args.music_db or find_database("MyMusic*.db")
     texture_db = args.texture_db or find_database("Textures*.db")
 
-    wants_video = (settings.include_movies or settings.include_sets or settings.include_tvshows
-                   or settings.include_musicvideos or settings.include_actors)
-    wants_music = settings.include_music_artists or settings.include_music_albums
-
     if not args.cli:
         run_gui(video_db, texture_db, settings, log_dir=log_dir, music_db=music_db)
         return
 
     if log_dir:
         print(f"Log directory: {log_dir}\n")
-    if wants_video:
-        _require_database(video_db, "Video", "--video-db")
-    if wants_music:
-        _require_database(music_db, "Music", "--music-db")
     texture_db = _require_database(texture_db, "Texture", "--texture-db")
     try:
-        run_cli(video_db, texture_db, settings, args.apply, music_db=music_db)
+        if args.reset:
+            run_reset(texture_db, args.apply)
+        else:
+            _require_media_databases(settings, video_db, music_db)
+            run_cli(video_db, texture_db, settings, args.apply, music_db=music_db)
     except (RuntimeError, sqlite3.Error) as e:
         logger.exception("CLI run failed")
         print(f"ERROR: {e}")
