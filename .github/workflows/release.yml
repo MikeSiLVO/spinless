@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -28,6 +29,7 @@ jobs:
           python-version: "3.12"
 
       - name: Validate version matches tag
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           TAG="${GITHUB_REF#refs/tags/v}"
@@ -63,6 +65,7 @@ jobs:
 
   release:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
