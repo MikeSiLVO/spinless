@@ -1541,6 +1541,7 @@ def run_gui(video_db: Optional[Path], texture_db: Optional[Path], settings: Sett
 
 
 def main():
+    """Run the GUI or CLI with the saved settings, overridden by any command-line options."""
     parser = argparse.ArgumentParser(
         description="Prevent Kodi drive spinup by updating texture lasthashcheck dates.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1584,7 +1585,7 @@ Examples:
                        help="Include music albums")
 
     parser.add_argument("--nfo-logic", choices=["per_item", "require_show_nfo"],
-                       default="per_item", help="Episode NFO logic (default: per_item)")
+                       help="Episode NFO logic (default: per_item, or the saved choice)")
 
     parser.add_argument("--all-local", action="store_true",
                        help="Update all local artwork (ignore NFO requirement)")
