@@ -48,7 +48,7 @@ python spinless.py
 ### CLI Mode
 
 ```bash
-# Dry run - movies and actors (default)
+# Dry run with your saved settings (movies, movie sets and actors if you have none)
 python spinless.py --cli
 
 # Include TV shows
@@ -64,30 +64,45 @@ python spinless.py --cli --all-local --apply
 python spinless.py --cli --music-artists --music-albums
 
 # Specify database paths manually
-python spinless.py --cli --video-db /path/to/MyVideos131.db --texture-db /path/to/Textures14.db --apply
+python spinless.py --cli --video-db /path/to/MyVideos131.db --texture-db /path/to/Textures13.db --apply
+
+# Undo everything earlier runs updated
+python spinless.py --cli --reset --apply
 ```
 
 ### CLI Options
+
+An option you leave out keeps the choice last saved in the GUI. The defaults below apply when nothing is saved.
 
 | Option | Description |
 |--------|-------------|
 | `--cli` | Run in command-line mode (no GUI) |
 | `--apply` | Apply changes (default is dry-run) |
+| `--reset` | Undo what earlier runs updated. Without `--apply` it only counts the textures |
 | `--movies` / `--no-movies` | Include/exclude movies (default: include) |
 | `--sets` / `--no-sets` | Include/exclude movie sets (default: include) |
-| `--tvshows` | Include TV shows |
-| `--no-seasons` | Exclude seasons when processing TV shows |
-| `--no-episodes` | Exclude episodes when processing TV shows |
-| `--musicvideos` | Include music videos |
+| `--tvshows` / `--no-tvshows` | Include/exclude TV shows (default: exclude) |
+| `--seasons` / `--no-seasons` | Include/exclude seasons when processing TV shows (default: include) |
+| `--episodes` / `--no-episodes` | Include/exclude episodes when processing TV shows (default: include) |
+| `--musicvideos` / `--no-musicvideos` | Include/exclude music videos (default: exclude) |
 | `--actors` / `--no-actors` | Include/exclude actors (default: include) |
-| `--music-artists` | Include music artists |
-| `--music-albums` | Include music albums |
+| `--music-artists` / `--no-music-artists` | Include/exclude music artists (default: exclude) |
+| `--music-albums` / `--no-music-albums` | Include/exclude music albums (default: exclude) |
 | `--nfo-logic` | Episode NFO logic: `per_item` (default) or `require_show_nfo` |
-| `--all-local` | Update ALL local artwork (ignore NFO requirement) |
-| `--path-sub FROM=TO` | Path substitution for remote DB access (repeatable) |
+| `--all-local` / `--no-all-local` | Include/exclude movies and TV shows without NFO files (default: exclude) |
+| `--path-sub FROM=TO` | Path substitution for remote DB access (repeatable). `FROM` matches whole folder names |
 | `--video-db PATH` | Path to MyVideos*.db |
 | `--music-db PATH` | Path to MyMusic*.db |
 | `--texture-db PATH` | Path to Textures*.db |
+
+## Movie NFO Logic
+
+A movie counts as having an NFO when one of these exists:
+
+- **Movie NFO** - Named to match the movie file (e.g., `Movie (2020).nfo` for `Movie (2020).mkv`). For a movie split over several files, the name of the first file or the name without its part number
+- **movie.nfo** - In the movie's folder
+- **Any other NFO** - When it is the only NFO in a folder that holds a single movie
+- **Disc folders** - An NFO inside the `BDMV` or `VIDEO_TS` folder, or the only NFO in the folder above it
 
 ## TV Show NFO Logic
 
@@ -112,15 +127,25 @@ Note: Kodi doesn't use `season.nfo` files - season artwork is managed through th
 
 4. **Remote artwork unaffected** - This only matters for local artwork files. HTTP/HTTPS artwork URLs (TMDB, Fanart.tv, etc.) are never hash-checked.
 
+5. **Media folders must be reachable** - Items in folders that could not be opened are skipped, and the results show how many folders that was. Check that the drive is connected, or add a path substitution.
+
+## What Spinless Can't Prevent
+
+Some drive access while browsing has nothing to do with the daily artwork check:
+
+- **Artwork Kodi has not cached yet** - Kodi reads the file the first time it shows it. Run Spinless again afterward to include it.
+- **Skins that load artwork straight from the file** - Some skins do this for images on local and mapped drives. Images on `smb://` and `nfs://` paths are not affected.
+- **Missing media flags** - With "Extract video information from files" on, Kodi opens the video file of an item that has no stream details yet.
+
 ## Actors
 
-Actor artwork is stored in `.actors` folders alongside your media. The Actors option processes all actors in the video database — no NFO filtering is applied, since images in `.actors` folders are always deliberately placed. The `--all-local` flag has no effect on actors.
+Actor artwork is stored in `.actors` folders alongside your media. The Actors option processes all actors in the video database. No NFO filtering is applied, since images in `.actors` folders are always deliberately placed. The `--all-local` flag has no effect on actors.
 
 ## Music
 
 Music artwork is sourced from a separate database (`MyMusic*.db`) but cached in the same texture database as video artwork. Enable with `--music-artists` and/or `--music-albums` in CLI, or the checkboxes in GUI.
 
-Music always processes all local artwork — there's no NFO filtering. The `--all-local` flag has no effect on music content types.
+Music always processes all local artwork; there's no NFO filtering. The `--all-local` flag has no effect on music content types.
 
 ## How It Works
 
@@ -162,7 +187,7 @@ Spinless logs to multiple files in its config directory, split by category for e
 | macOS | `~/Library/Application Support/spinless/` |
 
 - **Rotation**: Logs rotate per run (not by size). Previous run becomes `.1`, the one before `.2`, etc. Up to 3 previous runs are kept.
-- **Main log** (`spinless.log`): Start here for an overview of what happened — settings, counts, and results.
+- **Main log** (`spinless.log`): Start here for an overview of what happened: settings, counts, and results.
 - **Detail logs**: Check these when you need to find out why a specific item was skipped (NFO not found, texture not cached, directory not found).
 - **Log directory** is shown in the CLI output and in the GUI results pane on startup.
 
@@ -183,13 +208,10 @@ The tool auto-detects these Kodi database locations:
 ## FAQ
 
 **Q: Is this safe?**
-A: Yes. It only modifies the `lasthashcheck` timestamp - it doesn't delete anything or change your artwork. If you ever want to revert, you can set `lasthashcheck` back to a past date or clear your texture cache.
+A: Yes. It only modifies the `lasthashcheck` timestamp - it doesn't delete anything or change your artwork. To undo it, close Kodi and run `python spinless.py --cli --reset --apply`. Kodi then goes back to its daily checks.
 
 **Q: Will Kodi still detect if I change my artwork?**
-A: Not automatically. If you replace a local artwork file, you'll need to either:
-- Manually refresh the item in Kodi
-- Re-run this tool (which will process newly-modified textures)
-- Clear the texture cache for that item
+A: Not automatically. If you replace a local artwork file under the same name, refresh the item in Kodi to show the new image, then run Spinless again. Running Spinless on its own does not pick up the new image.
 
 **Q: Why only items with NFOs?**
 A: NFO presence indicates you've manually curated that item. Items without NFOs might still have artwork from automatic scraping that you haven't reviewed yet. Use `--all-local` to update everything regardless.
