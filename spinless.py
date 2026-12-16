@@ -192,56 +192,46 @@ def find_database(pattern: str) -> Optional[Path]:
     return None
 
 
+def _substitute_path(path: str, path_subs: list) -> str:
+    """Substitute the first listed folder that contains the path, ignoring case and slash style."""
+    path_norm = path.replace('\\', '/').lower()
+    for sub_from, sub_to in path_subs:
+        if not sub_from:
+            continue
+        folder = sub_from.rstrip('/\\')
+        folder_norm = folder.replace('\\', '/').lower()
+        if path_norm == folder_norm or path_norm.startswith(folder_norm + '/'):
+            return sub_to.rstrip('/\\') + path[len(folder):]
+    return path
+
+
 def convert_path_for_access(path: str, path_subs: Optional[list] = None,
                             _log=None) -> str:
-    """Convert database path to accessible filesystem path.
-
-    Kodi DBs may store paths as smb:// URIs (for network sources), UNC paths,
-    or local drive paths. User-defined substitutions are applied first
-    (case-insensitive prefix match with slash normalization), then
-    platform-specific conversions follow:
-    - smb:// URIs are converted to UNC paths (\\\\host\\share\\path)
-    - UNC backslashes are normalized to forward slashes on non-Windows
-    - Drive letters are converted to /mnt/<letter> on WSL
-    """
+    """Convert a Kodi path to a filesystem path, after any user substitution."""
     _log = _log or logger
     if not path:
         return path
 
-    # Apply user-defined path substitutions first
-    if path_subs:
-        original = path
-        path_norm = path.replace('\\', '/').lower()
-        for sub_from, sub_to in path_subs:
-            if not sub_from:
-                continue
-            from_norm = sub_from.replace('\\', '/').lower()
-            if path_norm.startswith(from_norm):
-                path = sub_to + path[len(sub_from):]
-                _log.debug("Path sub applied: %s -> %s", original, path)
-                break
+    original = path
+    path = _substitute_path(path, path_subs or [])
+    if path != original:
+        _log.debug("Path sub applied: %s -> %s", original, path)
 
-    # Kodi stores SMB sources as smb:// URIs regardless of platform
     if path.lower().startswith('smb://'):
-        # smb://host/share/path -> \\host\share\path (UNC)
-        smb_path = path[6:]  # strip "smb://"
-        converted = '\\\\' + smb_path.replace('/', '\\')
+        converted = '\\\\' + path[len('smb://'):].replace('/', '\\')
         _log.debug("SMB to UNC converted: %s -> %s", path, converted)
         return converted
 
-    # Windows handles all Windows path formats natively
     if platform.system() == "Windows":
         return path
 
     is_wsl = "microsoft" in platform.uname().release.lower()
 
-    # UNC paths from Windows DBs: \\server\share\path -> //server/share/path
     if path.startswith('\\\\'):
         converted = path.replace('\\', '/')
         _log.debug("UNC path converted: %s -> %s", path, converted)
         return converted
 
-    # Drive letter paths from Windows DBs
     if is_wsl and len(path) >= 2 and path[1] == ':':
         drive = path[0].lower()
         if 'a' <= drive <= 'z':
@@ -249,7 +239,6 @@ def convert_path_for_access(path: str, path_subs: Optional[list] = None,
             _log.debug("WSL drive path converted: %s -> %s", path, converted)
             return converted
 
-    # Normalize any remaining backslashes for non-Windows platforms
     return path.replace('\\', '/')
 
 
