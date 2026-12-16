@@ -145,8 +145,6 @@ def setup_logging() -> Path:
     return log_dir
 
 
-# --- Path utilities ---
-
 def get_kodi_database_paths() -> List[Path]:
     """Return possible Kodi database folder paths for the current platform."""
     system = platform.system()
@@ -290,8 +288,6 @@ def normalize_url_for_texture(url: str) -> str:
     encoded = urllib.parse.quote(url, safe='')
     return f'image://{encoded}/'
 
-
-# --- Database queries ---
 
 _SQLITE_VAR_LIMIT = 900  # Conservative limit below SQLite's default 999
 
@@ -546,8 +542,6 @@ def get_episodes_with_nfo(video_db: Path, show_ids: Optional[List[int]] = None,
         conn.close()
 
 
-# --- Texture processing ---
-
 def load_texture_cache(texture_db: Path) -> dict:
     """Load all textures from texture database."""
     conn = sqlite3.connect(str(texture_db))
@@ -664,8 +658,6 @@ def apply_updates(texture_db: Path, textures: List[Tuple[int, str, str]]) -> int
         conn.close()
 
 
-# --- Scanning ---
-
 @dataclass
 class ScanResult:
     """Results from scanning for artwork to update."""
@@ -688,7 +680,7 @@ class ScanResult:
 def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Settings,
                      log_callback=None, progress_callback=None,
                      music_db: Optional[Path] = None) -> ScanResult:
-    """Scan databases and find textures needing updates based on settings."""
+    """Scan databases for textures of enabled media types that need lasthashcheck updated."""
     result = ScanResult()
     path_subs = settings.path_substitutions or None
 
@@ -701,7 +693,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
     total_not_cached = 0
     total_already_future = 0
 
-    # --- Movies / Sets / Music Videos ---
     movies_artwork: List[Tuple[int, str, str]] = []
 
     if settings.include_movies and video_db:
@@ -758,7 +749,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
         log(f"  Already up to date: {af}")
         log(f"  Not cached: {nc}")
 
-    # --- TV Shows / Seasons / Episodes ---
     tvshows_artwork: List[Tuple[int, str, str]] = []
     show_ids: List[int] = []
 
@@ -779,7 +769,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
             log(f"  Found {len(artwork)} local TV show artwork entries")
             tvshows_artwork.extend(artwork)
 
-        # Seasons
         if settings.include_seasons:
             log("\nScanning seasons...")
             if settings.update_all_local:
@@ -795,7 +784,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
                 log(f"  Found {len(artwork)} local season artwork entries")
                 tvshows_artwork.extend(artwork)
 
-        # Episodes
         if settings.include_episodes:
             log("\nScanning episodes...")
             if settings.update_all_local:
@@ -828,7 +816,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
         log(f"  Already up to date: {af}")
         log(f"  Not cached: {nc}")
 
-    # --- Actors ---
     actors_artwork: List[Tuple[int, str, str]] = []
 
     if settings.include_actors and video_db:
@@ -863,7 +850,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
             log(f"\nActor folder thumbnails to update: {len(folder_textures)}")
             log(f"Actor folder thumbnails up to date: {folder_future}")
 
-    # --- Music ---
     music_artwork: List[Tuple[int, str, str]] = []
 
     if settings.include_music_artists and music_db:
@@ -912,8 +898,6 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
 
     return result
 
-
-# --- CLI ---
 
 def run_cli(video_db: Optional[Path], texture_db: Path, settings: Settings,
             apply: bool = False, music_db: Optional[Path] = None) -> int:
@@ -1004,8 +988,6 @@ def run_cli(video_db: Optional[Path], texture_db: Path, settings: Settings,
 
     return len(result.textures_to_update)
 
-
-# --- GUI ---
 
 class SpinlessApp:
     """Tkinter GUI application."""
@@ -1498,8 +1480,6 @@ def run_gui(video_db: Optional[Path], texture_db: Optional[Path], settings: Sett
         app._log(f"Log directory: {log_dir}")
     root.mainloop()
 
-
-# --- Entry point ---
 
 def main():
     parser = argparse.ArgumentParser(
