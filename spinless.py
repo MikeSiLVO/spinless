@@ -508,12 +508,12 @@ def get_seasons_for_shows(video_db: Path, show_ids: List[int]) -> List[int]:
 def get_episodes_with_nfo(video_db: Path, show_ids: Optional[List[int]] = None,
                           progress_callback=None,
                           path_subs: Optional[list] = None) -> List[int]:
-    """Get episode IDs that have NFO files. Optionally filter by show IDs."""
+    """Get IDs of episodes that have their own NFO file, in every show or only those listed."""
     conn = sqlite3.connect(str(video_db))
     try:
         cursor = conn.cursor()
 
-        if show_ids:
+        if show_ids is not None:
             rows = []
             for chunk in _chunked(list(show_ids), _SQLITE_VAR_LIMIT):
                 placeholders = ','.join('?' * len(chunk))
