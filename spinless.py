@@ -263,17 +263,32 @@ def _resolve_bluray(folder: str, filename: str) -> Tuple[str, str]:
     return f"{disc}BDMV/", "index.bdmv"
 
 
-_STACK_PART = re.compile(r"[ _.-]*(?:cd|dvd|p(?:ar)?t|dis[ck])[ _.-]*(?:\d+|[a-d](?![a-z]))")
+_STACK_PARTS = (
+    re.compile(r"[ _.-]*(?:cd|dvd|p(?:ar)?t|dis[ck]|file)[ _.-]*\d+"),
+    re.compile(r"[ _.-]*(?:cd|dvd|p(?:ar)?t|dis[ck])[ _.-]*[a-h]"),
+    re.compile(r"[ _.-]*[a-h]"),
+)
+
+
+def _stack_title(first: str, second: str) -> str:
+    """Title two stack parts share once the mark that differs is cut, or the first part's name."""
+    for pattern in _STACK_PARTS:
+        for mark in pattern.finditer(first):
+            other = pattern.match(second, mark.start())
+            if other and other.group() != mark.group():
+                title = first[:mark.start()] + first[mark.end():]
+                if title == second[:other.start()] + second[other.end():]:
+                    return title
+    return first
 
 
 def _nfo_names(filename: str) -> Set[str]:
     """Lowercase NFO names that fit a video file, or a stack's first part and its title."""
-    is_stack = filename.lower().startswith('stack://')
-    if is_stack:
-        filename = _split_path(filename.split(' , ')[0].replace(',,', ','))[1]
-    stem = os.path.splitext(filename)[0].lower()
-    stems = {stem, _STACK_PART.sub('', stem, count=1)} if is_stack else {stem}
-    return {f"{s}.nfo" for s in stems}
+    names = [filename]
+    if filename.lower().startswith('stack://'):
+        names = [_split_path(part.replace(',,', ','))[1] for part in filename.split(' , ')[:2]]
+    stems = [os.path.splitext(name)[0].lower() for name in names]
+    return {f"{stems[0]}.nfo", f"{_stack_title(stems[0], stems[-1])}.nfo"}
 
 
 class NfoFinder:
