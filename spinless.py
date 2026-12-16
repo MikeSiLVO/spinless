@@ -279,15 +279,17 @@ class NfoFinder:
         self._path_subs = path_subs
         self._log = log
         self._folders: Dict[str, Set[str]] = {}
+        self.unopened = 0
 
     def _nfos_in(self, folder: str) -> Set[str]:
-        """Lowercase names of the NFO files in a folder, none when it can't be opened."""
+        """Lowercase names of the NFO files in a folder, counting folders that can't be opened."""
         if folder not in self._folders:
             converted = convert_path_for_access(folder, self._path_subs, _log=self._log)
             try:
                 names = {name.lower() for name in os.listdir(converted)}
             except OSError:
                 self._log.debug("NFO check: directory not found: %s", converted)
+                self.unopened += 1
                 names = set()
             self._folders[folder] = {name for name in names if name.endswith('.nfo')}
         return self._folders[folder]
@@ -712,6 +714,28 @@ class ScanResult:
     textures_to_update: List[Tuple[int, str, str]] = field(default_factory=list)
     not_cached: int = 0
     already_future: int = 0
+    unopened_folders: int = 0
+
+
+def _log_totals(result: ScanResult, log):
+    """Log what a scan found to update, and any media folders it could not open."""
+    if result.textures_to_update:
+        log(f"\nTotal textures to update: {len(result.textures_to_update)}")
+        log(f"Total already up to date: {result.already_future}")
+        log(f"Total not cached: {result.not_cached}")
+    if result.unopened_folders:
+        log(f"\nWARNING: Could not open {result.unopened_folders} media folders, "
+            "artwork that needs their NFO files was skipped.")
+        log("Check that the drive or share is connected, or add a path substitution for it.")
+
+
+def nothing_to_update_message(result: ScanResult) -> str:
+    """Message for a scan with nothing to update, saying why."""
+    if result.unopened_folders:
+        return "Nothing to update in the folders that could be opened."
+    if result.already_future:
+        return "All textures already up to date. Nothing to do."
+    return "No cached local artwork found for these settings."
 
 
 def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Settings,
@@ -924,18 +948,15 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
     result.textures_to_update = all_textures
     result.not_cached = total_not_cached
     result.already_future = total_already_future
-
-    if all_textures:
-        log(f"\nTotal textures to update: {len(all_textures)}")
-        log(f"Total already up to date: {total_already_future}")
-        log(f"Total not cached: {total_not_cached}")
+    result.unopened_folders = movie_nfos.unopened + tvshow_nfos.unopened
+    _log_totals(result, log)
 
     return result
 
 
 def run_cli(video_db: Optional[Path], texture_db: Path, settings: Settings,
             apply: bool = False, music_db: Optional[Path] = None) -> int:
-    """Run in command-line mode."""
+    """Run in command-line mode, a dry run by default that only previews the updates."""
     logger.info("CLI mode started (apply=%s)", apply)
     logger.info("Video DB: %s | Texture DB: %s | Music DB: %s", video_db, texture_db, music_db)
     logger.info("Settings: movies=%s sets=%s tvshows=%s seasons=%s episodes=%s "
@@ -994,7 +1015,7 @@ def run_cli(video_db: Optional[Path], texture_db: Path, settings: Settings,
     print()
 
     if not result.textures_to_update:
-        print("All textures already up to date. Nothing to do.")
+        print(nothing_to_update_message(result))
         return 0
 
     print("Preview (first 10):")
@@ -1392,6 +1413,7 @@ class SpinlessApp:
 
     def _do_scan(self, video_db: Optional[Path], texture_db: Path,
                  music_db: Optional[Path] = None):
+        """Scan with the options on screen, log a preview and keep the found textures for Apply."""
         logger.info("GUI scan started: video_db=%s texture_db=%s music_db=%s",
                     video_db, texture_db, music_db)
         settings = self._get_current_settings()
@@ -1414,7 +1436,7 @@ class SpinlessApp:
                                   music_db=music_db)
 
         if not result.textures_to_update:
-            log("\nAll textures already up to date.")
+            log(f"\n{nothing_to_update_message(result)}")
             return
 
         log("\nPreview (first 15):")
