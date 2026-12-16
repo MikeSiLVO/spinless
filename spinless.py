@@ -1354,8 +1354,6 @@ class SpinlessApp:
 
     def _scan(self):
         """Scan in the background after checking the databases and saving the options."""
-        import threading
-
         video_db = self.video_db_path.get()
         texture_db = self.texture_db_path.get()
         music_db = self.music_db_path.get()
@@ -1396,27 +1394,40 @@ class SpinlessApp:
         self.scanned_texture_db = Path(texture_db)
         self.progress.start()
 
+        self._run_in_background(
+            lambda: self._do_scan(
+                Path(video_db) if video_db else None,
+                self.scanned_texture_db,
+                music_db=Path(music_db) if music_db else None
+            ),
+            self._scan_done
+        )
+
+    def _run_in_background(self, work, done):
+        """Run a task in a thread, then hand its exception or None to a GUI thread callback."""
+        import threading
+
         def worker():
+            error = None
             try:
-                self._do_scan(
-                    Path(video_db) if video_db else None,
-                    self.scanned_texture_db,
-                    music_db=Path(music_db) if music_db else None
-                )
+                work()
             except Exception as e:
-                logger.exception("Scan failed")
-                msg = str(e)
-                self.root.after(0, lambda m=msg: self._log(f"\nERROR: {m}"))
-            finally:
-                self.root.after(0, self._scan_done)
+                logger.exception("Background work failed")
+                error = e
+            self.root.after(0, lambda: done(error))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _scan_done(self):
+    def _scan_done(self, error: Optional[Exception]):
+        """Show how a scan ended, and enable Apply when it found something to update."""
         self.progress.stop()
         can_apply = len(self.textures_to_update) > 0
         self._set_buttons(scanning=False, can_apply=can_apply)
-        self._set_status("Scan complete" if can_apply else "Nothing to update")
+        if error:
+            self._log(f"\nERROR: {error}")
+            self._set_status("Scan failed")
+        else:
+            self._set_status("Scan complete" if can_apply else "Nothing to update")
 
     def _do_scan(self, video_db: Optional[Path], texture_db: Path,
                  music_db: Optional[Path] = None):
@@ -1486,8 +1497,6 @@ class SpinlessApp:
 
     def _apply(self):
         """Apply the last scan to the database it read, after the user confirms."""
-        import threading
-
         messagebox = self._get_messagebox()
 
         if not self.textures_to_update:
@@ -1504,27 +1513,25 @@ class SpinlessApp:
         self._set_buttons(scanning=True)
         self.progress.start()
 
-        def worker():
-            try:
-                count = apply_updates(self.scanned_texture_db, self.textures_to_update)
-                logger.info("GUI apply complete: %d textures updated", count)
-                self.root.after(0, lambda c=count: self._log(f"\nUpdated {c} textures!"))
-                self.root.after(0, lambda c=count: messagebox.showinfo("Done", f"Updated {c} textures"))
-            except Exception as e:
-                logger.exception("Apply failed")
-                msg = str(e)
-                self.root.after(0, lambda m=msg: self._log(f"\nERROR: {m}"))
-                self.root.after(0, lambda m=msg: messagebox.showerror("Error", m))
-            finally:
-                self.root.after(0, self._apply_done)
+        self._run_in_background(
+            lambda: apply_updates(self.scanned_texture_db, self.textures_to_update),
+            self._apply_done
+        )
 
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _apply_done(self):
+    def _apply_done(self, error: Optional[Exception]):
+        """Show how an apply ended, and clear the found textures unless it failed."""
         self.progress.stop()
-        self._set_buttons(scanning=False, can_apply=False)
-        self._set_status("Done")
+        self._set_buttons(scanning=False, can_apply=error is not None)
+        if error:
+            self._log(f"\nERROR: {error}")
+            self._set_status("Apply failed")
+            self._get_messagebox().showerror("Error", str(error))
+            return
+        count = len(self.textures_to_update)
         self.textures_to_update = []
+        self._log(f"\nUpdated {count} textures!")
+        self._set_status("Done")
+        self._get_messagebox().showinfo("Done", f"Updated {count} textures")
 
 
 def run_gui(video_db: Optional[Path], texture_db: Optional[Path], settings: Settings,
