@@ -1251,13 +1251,12 @@ class SpinlessApp:
     def _add_path_sub(self, from_val="", to_val=""):
         """Add a path substitution row to the GUI."""
         tk, ttk = self.tk, self.ttk
-        row_idx = len(self.path_sub_rows)
 
         from_var = tk.StringVar(value=from_val)
         to_var = tk.StringVar(value=to_val)
 
         row_frame = ttk.Frame(self.path_sub_container)
-        row_frame.grid(row=row_idx, column=0, sticky="ew", pady=1)
+        row_frame.pack(fill="x", pady=1)
         row_frame.columnconfigure(1, weight=1)
         row_frame.columnconfigure(4, weight=1)
 
