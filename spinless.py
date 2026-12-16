@@ -512,10 +512,11 @@ def get_tvshows_with_nfo(video_db: Path, finder: NfoFinder, progress_callback=No
             if progress_callback and i % 50 == 0:
                 progress_callback(i, total, f"Scanning TV shows for NFOs... ({i}/{total})")
 
-        logger.debug("get_tvshows_with_nfo: %d/%d shows have tvshow.nfo", len(result), total)
+        logger.debug("get_tvshows_with_nfo: %d/%d show folders have tvshow.nfo",
+                     len(result), total)
         if skipped:
-            logger_tvshows.debug("TV shows without tvshow.nfo: %s", ", ".join(skipped))
-        return result
+            logger_tvshows.debug("TV show folders without tvshow.nfo: %s", ", ".join(skipped))
+        return list(dict.fromkeys(result))
     finally:
         conn.close()
 
@@ -597,9 +598,10 @@ def load_texture_cache(texture_db: Path) -> dict:
 def find_textures_to_update(
     texture_cache: dict,
     artwork_urls: List[Tuple[int, str, str]],
+    seen_urls: Set[str],
     detail_logger=None
 ) -> Tuple[List[Tuple[int, str, str]], int, int]:
-    """Find textures that need lasthashcheck updated."""
+    """Find textures that need lasthashcheck updated, recording each URL so later calls skip it."""
     _log = detail_logger or logger
 
     textures_to_update = []
@@ -607,6 +609,9 @@ def find_textures_to_update(
     not_cached_urls = []
 
     for _, _, url in artwork_urls:
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
         texture_url = normalize_url_for_texture(url)
 
         match = texture_cache.get(texture_url) or texture_cache.get(url)
@@ -630,21 +635,16 @@ def find_textures_to_update(
 
 def find_actor_folder_textures(
     texture_cache: dict,
-    exclude_ids: set,
+    seen_urls: Set[str],
     detail_logger=None
 ) -> Tuple[List[Tuple[int, str, str]], int]:
-    """Find .actors folder textures directly from texture cache.
-
-    Kodi caches actor thumbnails from .actors folders into the texture DB
-    but these paths typically don't appear in the art table (which stores
-    HTTP scraper URLs for actors instead). Scan the texture cache directly.
-    """
+    """Find .actors textures that need lasthashcheck updated, minus artwork already scanned."""
     _log = detail_logger or logger
     to_update = []
     already_future = 0
 
     for url, (texture_id, hashcheck) in texture_cache.items():
-        if texture_id in exclude_ids:
+        if url in seen_urls:
             continue
         if '\\.actors\\' not in url and '/.actors/' not in url:
             continue
@@ -653,8 +653,8 @@ def find_actor_folder_textures(
         else:
             to_update.append((texture_id, url, hashcheck))
 
-    logger.debug("Actor folder scan: %d to update, %d already future, %d excluded",
-                 len(to_update), already_future, len(exclude_ids))
+    logger.debug("Actor folder scan: %d to update, %d already future",
+                 len(to_update), already_future)
     for tid, url, hashcheck in to_update:
         _log.debug("Actor folder texture: [%d] %s (current: %s)",
                    tid, url, hashcheck or "NULL")
@@ -752,6 +752,7 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
 
     texture_cache = load_texture_cache(texture_db)
     all_textures: List[Tuple[int, str, str]] = []
+    seen_urls: Set[str] = set()
     total_not_cached = 0
     total_already_future = 0
 
@@ -802,7 +803,8 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
 
     if movies_artwork:
         log("\nMatching movie/set/musicvideo textures...")
-        textures, nc, af = find_textures_to_update(texture_cache, movies_artwork, logger_movies)
+        textures, nc, af = find_textures_to_update(texture_cache, movies_artwork, seen_urls,
+                                                   logger_movies)
         all_textures.extend(textures)
         total_not_cached += nc
         total_already_future += af
@@ -866,7 +868,8 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
 
     if tvshows_artwork:
         log("\nMatching TV show textures...")
-        textures, nc, af = find_textures_to_update(texture_cache, tvshows_artwork, logger_tvshows)
+        textures, nc, af = find_textures_to_update(texture_cache, tvshows_artwork, seen_urls,
+                                                   logger_tvshows)
         all_textures.extend(textures)
         total_not_cached += nc
         total_already_future += af
@@ -889,7 +892,8 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
 
     if actors_artwork:
         log("\nMatching actor textures...")
-        textures, nc, af = find_textures_to_update(texture_cache, actors_artwork, logger_actors)
+        textures, nc, af = find_textures_to_update(texture_cache, actors_artwork, seen_urls,
+                                                   logger_actors)
         all_textures.extend(textures)
         total_not_cached += nc
         total_already_future += af
@@ -897,11 +901,9 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
         log(f"  Already up to date: {af}")
         log(f"  Not cached: {nc}")
 
-    # .actors folder thumbs live in the texture cache but not in the art table
     if settings.include_actors:
-        already_queued = {t[0] for t in all_textures}
         folder_textures, folder_future = find_actor_folder_textures(
-            texture_cache, already_queued, logger_actors)
+            texture_cache, seen_urls, logger_actors)
         if folder_textures or folder_future:
             all_textures.extend(folder_textures)
             total_already_future += folder_future
@@ -934,7 +936,8 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
 
     if music_artwork:
         log("\nMatching music textures...")
-        textures, nc, af = find_textures_to_update(texture_cache, music_artwork, logger_music)
+        textures, nc, af = find_textures_to_update(texture_cache, music_artwork, seen_urls,
+                                                   logger_music)
         all_textures.extend(textures)
         total_not_cached += nc
         total_already_future += af
