@@ -173,17 +173,19 @@ def get_kodi_database_paths() -> List[Path]:
     return paths
 
 
-def _database_version(db_file: Path) -> int:
-    """Schema version Kodi puts at the end of a database name, -1 without one."""
-    match = re.search(r"(\d+)$", db_file.stem)
-    return int(match.group(1)) if match else -1
+def _database_rank(db_file: Path) -> Tuple[bool, int]:
+    """Rank of a database by version, with names that look like a backup copy below the rest."""
+    name = db_file.stem.rstrip("0123456789")
+    version = db_file.stem[len(name):]
+    is_copy = not version or any(char.isdigit() for char in name)
+    return not is_copy, int(version or 0)
 
 
 def find_database(pattern: str) -> Optional[Path]:
-    """Find the highest version database in the first Kodi database folder with a match."""
+    """Find the best ranked database in the first Kodi database folder with a match."""
     for db_path in get_kodi_database_paths():
         if db_path.exists():
-            newest = max(db_path.glob(pattern), key=_database_version, default=None)
+            newest = max(db_path.glob(pattern), key=_database_rank, default=None)
             if newest:
                 logger.debug("Auto-detected database: %s (from %s)", newest, db_path)
                 return newest
