@@ -20,7 +20,6 @@ Supports Windows, Linux, and macOS.
 """
 
 import argparse
-import glob
 import json
 import os
 import platform
@@ -28,9 +27,10 @@ import re
 import sqlite3
 import sys
 import urllib.parse
+from collections import Counter
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 import logging
 
 __version__ = "1.8.0"
@@ -242,39 +242,82 @@ def convert_path_for_access(path: str, path_subs: Optional[list] = None,
     return path.replace('\\', '/')
 
 
-def has_nfo_file(folder_path: str, nfo_name: Optional[str] = None,
-                 path_subs: Optional[list] = None, _log=None) -> bool:
-    """Check if folder contains an NFO file. If nfo_name specified, check that exact file."""
-    _log = _log or logger
-    converted = convert_path_for_access(folder_path, path_subs, _log=_log)
-    if not os.path.isdir(converted):
-        _log.debug("NFO check: directory not found: %s", converted)
-        return False
-    if nfo_name:
-        found = os.path.exists(os.path.join(converted, nfo_name))
+def _split_path(path: str) -> Tuple[str, str]:
+    """Split a Kodi path into its parent folder, with trailing slash, and its last name."""
+    path = path.rstrip('/\\')
+    cut = max(path.rfind('/'), path.rfind('\\')) + 1
+    return path[:cut], path[cut:]
+
+
+def _resolve_bluray(folder: str, filename: str) -> Tuple[str, str]:
+    """Resolve a bluray:// folder to the disc's index file or ISO, other folders stay as is."""
+    if not folder.lower().startswith('bluray://'):
+        return folder, filename
+    disc = urllib.parse.unquote(folder[len('bluray://'):].split('/', 1)[0])
+    if disc.lower().startswith('udf://'):
+        return _split_path(urllib.parse.unquote(disc[len('udf://'):].split('/', 1)[0]))
+    return f"{disc}BDMV/", "index.bdmv"
+
+
+_STACK_PART = re.compile(r"[ _.-]*(?:cd|dvd|p(?:ar)?t|dis[ck])[ _.-]*(?:\d+|[a-d](?![a-z]))")
+
+
+def _nfo_names(filename: str) -> Set[str]:
+    """Lowercase NFO names that fit a video file, or a stack's first part and its title."""
+    is_stack = filename.lower().startswith('stack://')
+    if is_stack:
+        filename = _split_path(filename.split(' , ')[0].replace(',,', ','))[1]
+    stem = os.path.splitext(filename)[0].lower()
+    stems = {stem, _STACK_PART.sub('', stem, count=1)} if is_stack else {stem}
+    return {f"{s}.nfo" for s in stems}
+
+
+class NfoFinder:
+    """NFO lookup by Kodi's naming rules, listing each media folder once."""
+
+    def __init__(self, path_subs: Optional[list], log: logging.Logger):
+        self._path_subs = path_subs
+        self._log = log
+        self._folders: Dict[str, Set[str]] = {}
+
+    def _nfos_in(self, folder: str) -> Set[str]:
+        """Lowercase names of the NFO files in a folder, none when it can't be opened."""
+        if folder not in self._folders:
+            converted = convert_path_for_access(folder, self._path_subs, _log=self._log)
+            try:
+                names = {name.lower() for name in os.listdir(converted)}
+            except OSError:
+                self._log.debug("NFO check: directory not found: %s", converted)
+                names = set()
+            self._folders[folder] = {name for name in names if name.endswith('.nfo')}
+        return self._folders[folder]
+
+    def movie_has_nfo(self, folder: str, filename: str, only_movie: bool) -> bool:
+        """True when a movie has its own NFO, or the only NFO of its disc or unshared folder."""
+        nfos = self._nfos_in(folder)
+        found = bool(nfos & (_nfo_names(filename) | {'movie.nfo'}))
+        found = found or (only_movie and len(nfos) == 1)
+        parent, name = _split_path(folder)
+        if not found and name.lower() in ('video_ts', 'bdmv'):
+            found = len(self._nfos_in(parent)) == 1
         if not found:
-            _log.debug("NFO check: %s not found in %s", nfo_name, converted)
+            self._log.debug("NFO check: NFO for %s not found in %s", filename, folder)
         return found
-    found = len(glob.glob(os.path.join(glob.escape(converted), "*.nfo"))) > 0
-    if not found:
-        _log.debug("NFO check: no *.nfo files in %s", converted)
-    return found
 
+    def show_has_nfo(self, folder: str) -> bool:
+        """True when a TV show folder holds tvshow.nfo."""
+        found = 'tvshow.nfo' in self._nfos_in(folder)
+        if not found:
+            self._log.debug("NFO check: tvshow.nfo not found in %s", folder)
+        return found
 
-def has_episode_nfo(folder_path: str, episode_filename: str,
-                    path_subs: Optional[list] = None, _log=None) -> bool:
-    """Check if episode has matching NFO file (same name, .nfo extension)."""
-    _log = _log or logger
-    converted = convert_path_for_access(folder_path, path_subs, _log=_log)
-    if not os.path.isdir(converted):
-        _log.debug("Episode NFO check: directory not found: %s", converted)
-        return False
-    base_name = os.path.splitext(episode_filename)[0]
-    nfo_path = os.path.join(converted, base_name + ".nfo")
-    found = os.path.exists(nfo_path)
-    if not found:
-        _log.debug("Episode NFO check: %s.nfo not found in %s", base_name, converted)
-    return found
+    def episode_has_nfo(self, folder: str, filename: str) -> bool:
+        """True when an episode has an NFO named after its file."""
+        folder, filename = _resolve_bluray(folder, filename)
+        found = bool(self._nfos_in(folder) & _nfo_names(filename))
+        if not found:
+            self._log.debug("NFO check: NFO for %s not found in %s", filename, folder)
+        return found
 
 
 def normalize_url_for_texture(url: str) -> str:
@@ -413,25 +456,25 @@ def query_videoversion_artwork(video_db: Path, movie_ids: List[int]) -> Tuple[Li
         conn.close()
 
 
-def get_movies_with_nfo(video_db: Path, progress_callback=None,
-                        path_subs: Optional[list] = None) -> List[int]:
-    """Get movie IDs that have NFO files."""
+def get_movies_with_nfo(video_db: Path, finder: NfoFinder, progress_callback=None) -> List[int]:
+    """Get IDs of movies Kodi would find an NFO for."""
     conn = sqlite3.connect(str(video_db))
     try:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT m.idMovie, p.strPath
+            SELECT m.idMovie, p.strPath, f.strFilename
             FROM movie m
             JOIN files f ON m.idFile = f.idFile
             JOIN path p ON f.idPath = p.idPath
         """)
 
         result = []
-        rows = cursor.fetchall()
+        rows = [(movie_id, _resolve_bluray(folder, name)) for movie_id, folder, name in cursor]
         total = len(rows)
+        movies_in_folder = Counter(folder for _, (folder, _) in rows)
 
-        for i, (movie_id, folder_path) in enumerate(rows):
-            if has_nfo_file(folder_path, path_subs=path_subs, _log=logger_movies):
+        for i, (movie_id, (folder, filename)) in enumerate(rows):
+            if finder.movie_has_nfo(folder, filename, movies_in_folder[folder] == 1):
                 result.append(movie_id)
             if progress_callback and i % 100 == 0:
                 progress_callback(i, total, f"Scanning movies for NFOs... ({i}/{total})")
@@ -442,9 +485,8 @@ def get_movies_with_nfo(video_db: Path, progress_callback=None,
         conn.close()
 
 
-def get_tvshows_with_nfo(video_db: Path, progress_callback=None,
-                         path_subs: Optional[list] = None) -> List[int]:
-    """Get TV show IDs that have tvshow.nfo files."""
+def get_tvshows_with_nfo(video_db: Path, finder: NfoFinder, progress_callback=None) -> List[int]:
+    """Get IDs of TV shows with a tvshow.nfo in any of their folders."""
     conn = sqlite3.connect(str(video_db))
     try:
         cursor = conn.cursor()
@@ -461,7 +503,7 @@ def get_tvshows_with_nfo(video_db: Path, progress_callback=None,
         total = len(rows)
 
         for i, (show_id, show_name, folder_path) in enumerate(rows):
-            if has_nfo_file(folder_path, "tvshow.nfo", path_subs=path_subs, _log=logger_tvshows):
+            if finder.show_has_nfo(folder_path):
                 result.append(show_id)
             else:
                 skipped.append(show_name or f"id={show_id}")
@@ -494,9 +536,8 @@ def get_seasons_for_shows(video_db: Path, show_ids: List[int]) -> List[int]:
         conn.close()
 
 
-def get_episodes_with_nfo(video_db: Path, show_ids: Optional[List[int]] = None,
-                          progress_callback=None,
-                          path_subs: Optional[list] = None) -> List[int]:
+def get_episodes_with_nfo(video_db: Path, finder: NfoFinder, show_ids: Optional[List[int]] = None,
+                          progress_callback=None) -> List[int]:
     """Get IDs of episodes that have their own NFO file, in every show or only those listed."""
     conn = sqlite3.connect(str(video_db))
     try:
@@ -527,7 +568,7 @@ def get_episodes_with_nfo(video_db: Path, show_ids: Optional[List[int]] = None,
         total = len(rows)
 
         for i, (episode_id, folder_path, filename) in enumerate(rows):
-            if has_episode_nfo(folder_path, filename, path_subs=path_subs, _log=logger_tvshows):
+            if finder.episode_has_nfo(folder_path, filename):
                 result.append(episode_id)
             if progress_callback and i % 200 == 0:
                 progress_callback(i, total, f"Scanning episodes for NFOs... ({i}/{total})")
@@ -678,7 +719,8 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
                      music_db: Optional[Path] = None) -> ScanResult:
     """Scan databases for textures of enabled media types that need lasthashcheck updated."""
     result = ScanResult()
-    path_subs = settings.path_substitutions or None
+    movie_nfos = NfoFinder(settings.path_substitutions, logger_movies)
+    tvshow_nfos = NfoFinder(settings.path_substitutions, logger_tvshows)
 
     def log(msg):
         if log_callback:
@@ -697,8 +739,7 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
             movie_ids = query_all_ids(video_db, "movie", "idMovie")
             log(f"  Found {len(movie_ids)} movies (all)")
         else:
-            movie_ids = get_movies_with_nfo(video_db, progress_callback,
-                                            path_subs=path_subs)
+            movie_ids = get_movies_with_nfo(video_db, movie_nfos, progress_callback)
             log(f"  Found {len(movie_ids)} movies with NFO files")
 
         result.movie_count = len(movie_ids)
@@ -755,8 +796,7 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
             show_ids = query_all_ids(video_db, "tvshow", "idShow")
             log(f"  Found {len(show_ids)} TV shows (all)")
         else:
-            show_ids = get_tvshows_with_nfo(video_db, progress_callback,
-                                             path_subs=path_subs)
+            show_ids = get_tvshows_with_nfo(video_db, tvshow_nfos, progress_callback)
             log(f"  Found {len(show_ids)} TV shows with tvshow.nfo")
 
         result.tvshow_count = len(show_ids)
@@ -786,14 +826,12 @@ def scan_for_updates(video_db: Optional[Path], texture_db: Path, settings: Setti
                 episode_ids = query_all_ids(video_db, "episode", "idEpisode")
                 log(f"  Found {len(episode_ids)} episodes (all)")
             elif settings.tvshow_nfo_logic == "require_show_nfo":
-                episode_ids = get_episodes_with_nfo(video_db, show_ids,
-                                                    progress_callback,
-                                                    path_subs=path_subs)
+                episode_ids = get_episodes_with_nfo(video_db, tvshow_nfos, show_ids,
+                                                    progress_callback)
                 log(f"  Found {len(episode_ids)} episodes with NFO (in shows with tvshow.nfo)")
             else:
-                episode_ids = get_episodes_with_nfo(video_db, None,
-                                                    progress_callback,
-                                                    path_subs=path_subs)
+                episode_ids = get_episodes_with_nfo(video_db, tvshow_nfos, None,
+                                                    progress_callback)
                 log(f"  Found {len(episode_ids)} episodes with NFO files")
 
             result.episode_count = len(episode_ids)
