@@ -20,6 +20,7 @@ Supports Windows, Linux, and macOS.
 """
 
 import argparse
+import io
 import json
 import os
 import platform
@@ -1563,8 +1564,15 @@ def _add_toggles(parser: argparse.ArgumentParser):
                             help=f"Exclude {label}")
 
 
+def _replace_unprintable():
+    """Replace characters stdout can't encode with a placeholder in later output."""
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+
+
 def main():
     """Run the GUI or CLI with the saved settings, overridden by any command-line options."""
+    _replace_unprintable()
     parser = argparse.ArgumentParser(
         description="Prevent Kodi drive spinup by updating texture lasthashcheck dates.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
