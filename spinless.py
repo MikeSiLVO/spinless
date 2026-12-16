@@ -1058,7 +1058,7 @@ class SpinlessApp:
 
         self.tk = tk
         self.ttk = ttk
-        self.filedialog = None  # Lazy import on use
+        self.filedialog = None
         self.messagebox = None
 
         self.root = root
@@ -1071,6 +1071,7 @@ class SpinlessApp:
         self.texture_db_path = tk.StringVar(value=str(texture_db) if texture_db else "")
         self.music_db_path = tk.StringVar(value=str(music_db) if music_db else "")
         self.textures_to_update: List[Tuple[int, str, str]] = []
+        self.scanned_texture_db = Path()
 
         self.include_movies = tk.BooleanVar(value=settings.include_movies)
         self.include_sets = tk.BooleanVar(value=settings.include_sets)
@@ -1352,6 +1353,7 @@ class SpinlessApp:
         self._get_current_settings().save()
 
     def _scan(self):
+        """Scan in the background after checking the databases and saving the options."""
         import threading
 
         video_db = self.video_db_path.get()
@@ -1391,13 +1393,14 @@ class SpinlessApp:
         self._set_buttons(scanning=True)
         self._clear_log()
         self.textures_to_update = []
+        self.scanned_texture_db = Path(texture_db)
         self.progress.start()
 
         def worker():
             try:
                 self._do_scan(
                     Path(video_db) if video_db else None,
-                    Path(texture_db),
+                    self.scanned_texture_db,
                     music_db=Path(music_db) if music_db else None
                 )
             except Exception as e:
@@ -1482,6 +1485,7 @@ class SpinlessApp:
         self.textures_to_update = result.textures_to_update
 
     def _apply(self):
+        """Apply the last scan to the database it read, after the user confirms."""
         import threading
 
         messagebox = self._get_messagebox()
@@ -1491,7 +1495,8 @@ class SpinlessApp:
 
         if not messagebox.askyesno(
             "Confirm",
-            f"Update {len(self.textures_to_update)} textures?\n\n"
+            f"Update {len(self.textures_to_update)} textures in the scanned database?\n"
+            f"{self.scanned_texture_db}\n\n"
             "Make sure Kodi is closed."
         ):
             return
@@ -1501,8 +1506,7 @@ class SpinlessApp:
 
         def worker():
             try:
-                texture_db = Path(self.texture_db_path.get())
-                count = apply_updates(texture_db, self.textures_to_update)
+                count = apply_updates(self.scanned_texture_db, self.textures_to_update)
                 logger.info("GUI apply complete: %d textures updated", count)
                 self.root.after(0, lambda c=count: self._log(f"\nUpdated {c} textures!"))
                 self.root.after(0, lambda c=count: messagebox.showinfo("Done", f"Updated {c} textures"))
