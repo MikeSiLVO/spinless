@@ -27,6 +27,7 @@ import platform
 import re
 import sqlite3
 import sys
+import unicodedata
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass, field, asdict
@@ -282,12 +283,17 @@ def _stack_title(first: str, second: str) -> str:
     return first
 
 
+def _fold_name(name: str) -> str:
+    """Fold a file name's case and accent encoding, which can differ between systems."""
+    return unicodedata.normalize('NFC', name).lower()
+
+
 def _nfo_names(filename: str) -> Set[str]:
-    """Lowercase NFO names that fit a video file, or a stack's first part and its title."""
+    """Folded NFO names that fit a video file, or a stack's first part and its title."""
     names = [filename]
     if filename.lower().startswith('stack://'):
         names = [_split_path(part.replace(',,', ','))[1] for part in filename.split(' , ')[:2]]
-    stems = [os.path.splitext(name)[0].lower() for name in names]
+    stems = [os.path.splitext(_fold_name(name))[0] for name in names]
     return {f"{stems[0]}.nfo", f"{_stack_title(stems[0], stems[-1])}.nfo"}
 
 
@@ -301,11 +307,11 @@ class NfoFinder:
         self.unopened = 0
 
     def _nfos_in(self, folder: str) -> Set[str]:
-        """Lowercase names of the NFO files in a folder, counting folders that can't be opened."""
+        """Folded names of the NFO files in a folder, counting folders that can't be opened."""
         if folder not in self._folders:
             converted = convert_path_for_access(folder, self._path_subs, _log=self._log)
             try:
-                names = {name.lower() for name in os.listdir(converted)}
+                names = {_fold_name(name) for name in os.listdir(converted)}
             except OSError:
                 self._log.debug("NFO check: directory not found: %s", converted)
                 self.unopened += 1
