@@ -1540,6 +1540,29 @@ def run_gui(video_db: Optional[Path], texture_db: Optional[Path], settings: Sett
     root.mainloop()
 
 
+_TOGGLES = (
+    ("movies", "include_movies", "movies"),
+    ("sets", "include_sets", "movie sets"),
+    ("tvshows", "include_tvshows", "TV shows"),
+    ("seasons", "include_seasons", "seasons with TV shows"),
+    ("episodes", "include_episodes", "episodes with TV shows"),
+    ("actors", "include_actors", "actors"),
+    ("musicvideos", "include_musicvideos", "music videos"),
+    ("music-artists", "include_music_artists", "music artists"),
+    ("music-albums", "include_music_albums", "music albums"),
+    ("all-local", "update_all_local", "movies and TV shows without NFO files"),
+)
+
+
+def _add_toggles(parser: argparse.ArgumentParser):
+    """Add an on and an off flag for each yes/no setting, unset when neither is given."""
+    for flag, setting, label in _TOGGLES:
+        parser.add_argument(f"--{flag}", dest=setting, action="store_true", default=None,
+                            help=f"Include {label}")
+        parser.add_argument(f"--no-{flag}", dest=setting, action="store_false", default=None,
+                            help=f"Exclude {label}")
+
+
 def main():
     """Run the GUI or CLI with the saved settings, overridden by any command-line options."""
     parser = argparse.ArgumentParser(
@@ -1548,12 +1571,16 @@ def main():
         epilog="""
 Examples:
   %(prog)s                     Launch GUI
-  %(prog)s --cli               Dry run in terminal (movies only)
+  %(prog)s --cli               Dry run in terminal
   %(prog)s --cli --apply       Apply changes via terminal
   %(prog)s --cli --tvshows     Include TV shows
   %(prog)s --cli --all-local   Update all local artwork (ignore NFO)
   %(prog)s --cli --music-artists --music-albums  Include music library
   %(prog)s --cli --path-sub "\\\\server\\share=D:\\Media"  Map remote paths to local
+
+Options you leave out keep the choice last saved in the GUI. Without one, movies,
+movie sets and actors are on and the rest is off; seasons and episodes come with
+TV shows.
         """
     )
     parser.add_argument("--cli", action="store_true", help="Run in command-line mode (no GUI)")
@@ -1562,34 +1589,9 @@ Examples:
     parser.add_argument("--music-db", type=Path, help="Path to MyMusic*.db")
     parser.add_argument("--texture-db", type=Path, help="Path to Textures*.db")
 
-    parser.add_argument("--movies", action="store_true", dest="movies", default=None,
-                       help="Include movies (default: yes)")
-    parser.add_argument("--no-movies", action="store_false", dest="movies",
-                       help="Exclude movies")
-    parser.add_argument("--sets", action="store_true", dest="sets", default=None,
-                       help="Include movie sets (default: yes)")
-    parser.add_argument("--no-sets", action="store_false", dest="sets",
-                       help="Exclude movie sets")
-    parser.add_argument("--tvshows", action="store_true", help="Include TV shows")
-    parser.add_argument("--no-seasons", action="store_true", help="Exclude seasons")
-    parser.add_argument("--no-episodes", action="store_true", help="Exclude episodes")
-    parser.add_argument("--actors", action="store_true", dest="actors", default=None,
-                       help="Include actors (default: yes)")
-    parser.add_argument("--no-actors", action="store_false", dest="actors",
-                       help="Exclude actors")
-    parser.add_argument("--musicvideos", action="store_true",
-                       help="Include music videos")
-    parser.add_argument("--music-artists", action="store_true",
-                       help="Include music artists")
-    parser.add_argument("--music-albums", action="store_true",
-                       help="Include music albums")
-
+    _add_toggles(parser)
     parser.add_argument("--nfo-logic", choices=["per_item", "require_show_nfo"],
                        help="Episode NFO logic (default: per_item, or the saved choice)")
-
-    parser.add_argument("--all-local", action="store_true",
-                       help="Update all local artwork (ignore NFO requirement)")
-
     parser.add_argument("--path-sub", action="append", default=[], metavar="FROM=TO",
                        help="Path substitution (repeatable). Example: --path-sub \"\\\\server\\share=D:\\Media\"")
 
@@ -1606,28 +1608,11 @@ Examples:
 
     settings = Settings.load()
 
-    if args.movies is not None:
-        settings.include_movies = args.movies
-    if args.sets is not None:
-        settings.include_sets = args.sets
-    if args.tvshows:
-        settings.include_tvshows = True
-    if args.no_seasons:
-        settings.include_seasons = False
-    if args.no_episodes:
-        settings.include_episodes = False
-    if args.actors is not None:
-        settings.include_actors = args.actors
-    if args.musicvideos:
-        settings.include_musicvideos = True
-    if args.music_artists:
-        settings.include_music_artists = True
-    if args.music_albums:
-        settings.include_music_albums = True
+    for _, setting, _ in _TOGGLES:
+        if getattr(args, setting) is not None:
+            setattr(settings, setting, getattr(args, setting))
     if args.nfo_logic:
         settings.tvshow_nfo_logic = args.nfo_logic
-    if args.all_local:
-        settings.update_all_local = True
 
     if args.path_sub:
         subs = []
