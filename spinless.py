@@ -24,6 +24,7 @@ import glob
 import json
 import os
 import platform
+import re
 import sqlite3
 import sys
 import urllib.parse
@@ -170,14 +171,20 @@ def get_kodi_database_paths() -> List[Path]:
     return paths
 
 
+def _database_version(db_file: Path) -> int:
+    """Schema version Kodi puts at the end of a database name, -1 without one."""
+    match = re.search(r"(\d+)$", db_file.stem)
+    return int(match.group(1)) if match else -1
+
+
 def find_database(pattern: str) -> Optional[Path]:
-    """Find the most recent database matching pattern."""
+    """Find the highest version database in the first Kodi database folder with a match."""
     for db_path in get_kodi_database_paths():
         if db_path.exists():
-            matches = sorted(db_path.glob(pattern), reverse=True)
-            if matches:
-                logger.debug("Auto-detected database: %s (from %s)", matches[0], db_path)
-                return matches[0]
+            newest = max(db_path.glob(pattern), key=_database_version, default=None)
+            if newest:
+                logger.debug("Auto-detected database: %s (from %s)", newest, db_path)
+                return newest
             logger.debug("No match for %s in %s", pattern, db_path)
         else:
             logger.debug("DB search path does not exist: %s", db_path)
