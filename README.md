@@ -27,14 +27,34 @@ Spinless sets the `lasthashcheck` date in Kodi's texture database to a far futur
 - **Auto-detection**: Finds Kodi databases automatically
 - **Settings persistence**: Remembers your preferences
 
-## Requirements
+## Download
+
+Get the file for your system from the [latest release](https://github.com/MikeSiLVO/spinless/releases/latest). Python is not needed for these.
+
+| System | File | Command in a terminal |
+|--------|------|-----------------------|
+| Windows | `spinless-windows.exe`, or `spinless-windows-cli.exe` for CLI mode | `spinless-windows-cli.exe` |
+| macOS (Intel and Apple Silicon) | `spinless-macos.zip`, unzip and open `Spinless.app` | `Spinless.app/Contents/MacOS/Spinless` |
+| Linux (x86-64) | `spinless-linux`, run `chmod +x spinless-linux` first | `./spinless-linux` |
+
+On Windows, `spinless-windows.exe` shows no output in a terminal.
+
+macOS blocks the app the first time you open it. Allow it under **System Settings > Privacy & Security** with **Open Anyway**.
+
+## Running with Python
+
+On any other system, download `spinless.py` from the same page. It needs:
 
 - Python 3.7+
 - tkinter (for GUI mode - included on Windows/macOS, `python3-tk` package on Linux)
 
 ## Usage
 
+The examples below use `python spinless.py`. With a download, replace that part with the command from the table above.
+
 ### GUI Mode (Default)
+
+Open the app, or run:
 
 ```bash
 python spinless.py
