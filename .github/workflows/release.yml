@@ -13,13 +13,7 @@ jobs:
   build:
     strategy:
       matrix:
-        include:
-          - os: windows-latest
-            artifact: spinless-windows.exe
-          - os: ubuntu-22.04
-            artifact: spinless-linux
-          - os: macos-latest
-            artifact: spinless-macos
+        os: [windows-latest, ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -46,22 +40,28 @@ jobs:
       - name: Install PyInstaller
         run: pip install pyinstaller
 
-      - name: Build executable
-        run: pyinstaller --onefile --name spinless spinless.py
-
-      - name: Rename artifact
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" == "Windows" ]; then
-            mv dist/spinless.exe "dist/${{ matrix.artifact }}"
-          else
-            mv dist/spinless "dist/${{ matrix.artifact }}"
-          fi
+          pyinstaller --onefile --windowed --name spinless-windows spinless.py
+          pyinstaller --onefile --console --name spinless-windows-cli spinless.py
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: pyinstaller --onefile --name spinless-linux spinless.py
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --windowed --target-architecture universal2 --name Spinless spinless.py
+          ditto -c -k --keepParent dist/Spinless.app dist/spinless-macos.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: dist/${{ matrix.artifact }}
+          name: ${{ matrix.os }}
+          path: dist/spinless-*
+          if-no-files-found: error
 
   release:
     needs: build
@@ -84,6 +84,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --generate-notes \
             artifacts/spinless-windows.exe \
+            artifacts/spinless-windows-cli.exe \
             artifacts/spinless-linux \
-            artifacts/spinless-macos \
+            artifacts/spinless-macos.zip \
             spinless.py
