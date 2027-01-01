@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 import logging
 
-__version__ = "1.8.1"
+__version__ = "1.8.2"
 
 FUTURE_DATE = "2099-01-01 00:00:00"
 
